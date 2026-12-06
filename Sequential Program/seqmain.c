@@ -6,7 +6,7 @@
 * gcc -O2 -Wall -o seqmain seqmain.c
 * How to execute:
 * ./seqmain
-* (the program asks for N; or give it directly: ./seqmain 10000000)
+* (the program then asks for the array size N and the input pattern)
 *
 */
 
@@ -24,12 +24,10 @@
  *
  * Input (typed by the user when the program asks):
  *   Enter number of elements N : 1 .. 1,000,000,000
+ *   Enter input pattern        : random | sorted | reverse | equal | dups   (Enter = random)
  *   Invalid input is rejected with an error message and asked again (3 tries).
- *
- *   Optional command-line arguments skip the prompt (useful for scripts):
- *     ./seqmain [N] [pattern]
- *       pattern : random | sorted | reverse | equal | dups   (default: random)
- *   Data is generated with srand(42) and rand() % N (for "random").
+ *   Data is generated with srand(42) and rand() % N (for "random"). The other patterns are test
+ *   cases: sorted (best case), reverse (worst case), equal and dups (many repeated values).
  *
  * Output:
  *   - First 10 elements before and after sorting
@@ -110,7 +108,7 @@ static int askLong(const char *prompt, long lo, long hi, long *out, const char *
         printf("%s", prompt);
         fflush(stdout);
         if (!fgets(line, sizeof line, stdin)) {
-            fprintf(stderr, "Error: no input available. Pass the values on the command line instead.\n");
+            fprintf(stderr, "Error: no input available (end of input reached).\n");
             return -1;
         }
         line[strcspn(line, "\r\n")] = '\0';
@@ -120,16 +118,30 @@ static int askLong(const char *prompt, long lo, long hi, long *out, const char *
     return -1;
 }
 
-static int getParam(int argc, char *argv[], int idx, const char *prompt,
-                    long lo, long hi, long *out, const char *name) {
-    if (idx < argc) return parseLong(argv[idx], lo, hi, out, name);
-    return askLong(prompt, lo, hi, out, name);
-}
-
 /* ---------- helpers shared by all project programs ---------- */
 static int validPattern(const char *p) {
     return !strcmp(p, "random") || !strcmp(p, "sorted") || !strcmp(p, "reverse") ||
            !strcmp(p, "equal")  || !strcmp(p, "dups");
+}
+
+/* Optional prompt: which test-data pattern to use. Enter (or no more input) = "random". */
+static int askPattern(char *out, size_t cap) {
+    char line[128];
+    for (int attempt = 0; attempt < 3; attempt++) {
+        printf("Enter input pattern [random | sorted | reverse | equal | dups] (Enter = random): ");
+        fflush(stdout);
+        if (!fgets(line, sizeof line, stdin)) { snprintf(out, cap, "random"); return 0; }
+        line[strcspn(line, "\r\n")] = '\0';
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) p[--len] = '\0';
+        if (len == 0) { snprintf(out, cap, "random"); return 0; }
+        if (validPattern(p)) { snprintf(out, cap, "%s", p); return 0; }
+        fprintf(stderr, "Error: pattern must be random, sorted, reverse, equal or dups (got \"%s\").\n", p);
+    }
+    fprintf(stderr, "Error: too many invalid attempts.\n");
+    return -1;
 }
 
 /* Fills a[0..n) with test data. The seed is FIXED (42), so every run gets exactly the
@@ -198,18 +210,13 @@ static void row(const int *w, int n, char cells[][24]) {
     printf("|\n");
 }
 
-int main(int argc, char *argv[]) {
-    /* ---- Step 1: read and validate the input (N is typed by the user, or given as argv[1]) ---- */
-    const char *pattern = "random";
-    if (argc > 2) {
-        if (!validPattern(argv[2])) {
-            fprintf(stderr, "Error: pattern must be random, sorted, reverse, equal or dups (got \"%s\").\n", argv[2]);
-            return 1;
-        }
-        pattern = argv[2];
-    }
+int main(void) {
+    /* ---- Step 1: read and validate the input: N and the data pattern are typed by the user ---- */
     long N;
-    if (getParam(argc, argv, 1, "Enter number of elements N [1 - 1000000000]: ", 1, MAX_N, &N, "N") != 0)
+    char pattern[16];
+    if (askLong("Enter number of elements N [1 - 1000000000]: ", 1, MAX_N, &N, "N") != 0)
+        return 1;
+    if (askPattern(pattern, sizeof pattern) != 0)
         return 1;
 
     /* ---- Step 2: memory: work = the array being sorted, tmp = scratch buffer for merging (2N ints in total) ---- */
