@@ -5,7 +5,7 @@
 * How to compile:
 * ./deploy_mpi openmp_mergesort.c
 * How to execute:
-* /opt/mpi/openmp_mergesort
+* OMP_NUM_THREADS=4 /opt/mpi/openmp_mergesort
 * (OMP_NUM_THREADS sets the number of threads; the program then asks for the array size N,
 *  the input pattern and the merge mode)
 *
