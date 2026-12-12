@@ -3,7 +3,7 @@
 * Group: Group
 * Due Date: 21/12/2026
 * How to compile:
-* gcc -O2 -Wall -o seqmain seqmain.c
+* ./deploy_mpi seqmain.c
 * How to execute:
 * ./seqmain
 * (the program then asks for the array size N and the input pattern)

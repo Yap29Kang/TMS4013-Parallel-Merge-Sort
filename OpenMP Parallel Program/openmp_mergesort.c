@@ -3,9 +3,9 @@
 * Group: Group
 * Due Date: 21/12/2026
 * How to compile:
-* gcc -O2 -Wall -fopenmp -o openmp_mergesort openmp_mergesort.c
+* ./deploy_mpi openmp_mergesort.c
 * How to execute:
-* OMP_NUM_THREADS=4 ./openmp_mergesort
+* /opt/mpi/openmp_mergesort
 * (OMP_NUM_THREADS sets the number of threads; the program then asks for the array size N,
 *  the input pattern and the merge mode)
 *

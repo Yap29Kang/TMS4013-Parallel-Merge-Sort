@@ -3,9 +3,9 @@
 * Group: Group
 * Due Date: 21/12/2026
 * How to compile:
-* mpicc -O2 -Wall -o mpi_mergesort mpi_mergesort.c
+* ./deploy_mpi mpi_mergesort.c
 * How to execute:
-* mpirun -np 4 ./mpi_mergesort
+* mpirun --hostfile ~/mpi_hosts -np 8 --map-by node --bind-to none /opt/mpi/mpi_mergesort
 * (-np sets the number of processes; the program then asks for the array size N and the input pattern;
 *  on the Pi cluster: mpirun --hostfile hosts -np 8 ./mpi_mergesort)
 *
