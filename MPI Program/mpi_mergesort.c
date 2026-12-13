@@ -39,6 +39,9 @@
  * Output:
  *   - Which host runs which rank
  *   - First 10 elements before and after sorting
+ *   - Text files mpi_P<np>_N<N>_<pattern>_before.txt and mpi_P<np>_N<N>_<pattern>_after.txt: the whole array
+ *     before and after sorting, one value per line (same N and pattern = file is overwritten;
+ *     set SAVE_ARRAYS=0 to skip saving)
  *   - Result of each of the 5 runs (load balance, timings, speedup, efficiency)
  *   - Table: all runs + average
  *   - Memory: estimates + MEASURED peak RSS (max over ranks and sum, Linux)
@@ -172,6 +175,30 @@ static void fillPattern(int *a, long n, const char *pat) {
     }
 }
 
+/* ---------- save the arrays to text files ----------
+ * saveArray() writes the whole array to <prog>_N<N>_<pattern>_<before|after>.txt, one value per line,
+ * for example seq_N1000_random_before.txt and seq_N1000_random_after.txt.
+ * Opening the file with "w" overwrites an existing file: running again with the same N (and pattern)
+ * replaces the old files, while a different N (or pattern) creates new files.
+ * Saving is done OUTSIDE the timed region, so it does not change any measured time.
+ * Set the environment variable SAVE_ARRAYS=0 to skip saving (useful for very large N). */
+static void saveArray(const char *prog, const char *when, const int *a, long n, const char *pattern) {
+    const char *e = getenv("SAVE_ARRAYS");
+    if (e != NULL && strcmp(e, "0") == 0) return;      /* saving switched off */
+    char name[160];
+    snprintf(name, sizeof name, "%s_N%ld_%s_%s.txt", prog, n, pattern, when);
+    FILE *f = fopen(name, "w");                        /* "w" = create, or overwrite if it exists */
+    if (!f) {
+        fprintf(stderr, "Warning: cannot write %s (%s).\n", name, strerror(errno));
+        return;
+    }
+    for (long i = 0; i < n; i++) fprintf(f, "%d\n", a[i]);
+    if (fclose(f) != 0)
+        fprintf(stderr, "Warning: error while writing %s.\n", name);
+    else
+        printf("Saved the %s array (%ld values) to %s\n", when, n, name);
+}
+
 /* ---- Verification helpers ----
  * sumOf: the sorted output must contain exactly the same numbers as the input, so its sum
  * must equal the input's sum (catches lost, duplicated or overwritten values). */
@@ -296,6 +323,9 @@ int main(int argc, char *argv[]) {
                 printf("Before (first %ld): ", N < SHOW ? N : SHOW);
                 for (long i = 0; i < SHOW && i < N; i++) printf("%d ", array[i]);
                 printf("\n===================================================\n");
+                char progName[32];                      /* file-name prefix includes the process count, e.g. mpi_P4 */
+                snprintf(progName, sizeof progName, "mpi_P%d", size);
+                saveArray(progName, "before", array, N, pattern);   /* rank 0 only, not timed */
             }
         }
 
@@ -398,6 +428,9 @@ int main(int argc, char *argv[]) {
                 printf("After  (first %ld): ", N < SHOW ? N : SHOW);
                 for (long i = 0; i < SHOW && i < N; i++) printf("%d ", local[i]);
                 printf("\n");
+                char progName[32];
+                snprintf(progName, sizeof progName, "mpi_P%d", size);
+                saveArray(progName, "after", local, N, pattern);   /* rank 0 holds the full sorted array; not timed */
                 ref  = malloc((size_t)N * sizeof(int));
                 rtmp = malloc((size_t)N * sizeof(int));
                 if (!ref || !rtmp)
