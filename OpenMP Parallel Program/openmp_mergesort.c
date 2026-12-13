@@ -277,22 +277,65 @@ static void fillPattern(int *a, long n, const char *pat) {
  * Opening the file with "w" overwrites an existing file: running again with the same N (and pattern)
  * replaces the old files, while a different N (or pattern) creates new files.
  * Saving is done OUTSIDE the timed region, so it does not change any measured time.
- * Set the environment variable SAVE_ARRAYS=0 to skip saving (useful for very large N). */
-static void saveArray(const char *prog, const char *when, const int *a, long n, const char *pattern) {
+ * Set the environment variable SAVE_ARRAYS=0 to skip saving (useful for very large N).
+ * saveArray() is silent and returns 1 if the file was written; reportSaved() then prints the file
+ * names in one tidy block right under the "Before" and "After" lines. */
+static void arrayFileName(char *name, size_t cap, const char *prog, const char *when, long n, const char *pattern) {
+    snprintf(name, cap, "%s_N%ld_%s_%s.txt", prog, n, pattern, when);
+}
+
+static int saveArray(const char *prog, const char *when, const int *a, long n, const char *pattern) {
     const char *e = getenv("SAVE_ARRAYS");
-    if (e != NULL && strcmp(e, "0") == 0) return;      /* saving switched off */
+    if (e != NULL && strcmp(e, "0") == 0) return 0;     /* saving switched off */
     char name[160];
-    snprintf(name, sizeof name, "%s_N%ld_%s_%s.txt", prog, n, pattern, when);
-    FILE *f = fopen(name, "w");                        /* "w" = create, or overwrite if it exists */
+    arrayFileName(name, sizeof name, prog, when, n, pattern);
+    FILE *f = fopen(name, "w");                         /* "w" = create, or overwrite if it exists */
     if (!f) {
         fprintf(stderr, "Warning: cannot write %s (%s).\n", name, strerror(errno));
-        return;
+        return 0;
     }
     for (long i = 0; i < n; i++) fprintf(f, "%d\n", a[i]);
-    if (fclose(f) != 0)
+    if (fclose(f) != 0) {
         fprintf(stderr, "Warning: error while writing %s.\n", name);
-    else
-        printf("Saved the %s array (%ld values) to %s\n", when, n, name);
+        return 0;
+    }
+    return 1;
+}
+
+/* ---------- section banners (keep the terminal output neat) ----------
+ * banner(title, width): a blank line, then the title centred between '=' characters.
+ * bannerEnd(width): a closing line of '=' characters. tableWidth(): printed width of a table. */
+#define BANNER_W 63
+static void banner(const char *title, int width) {
+    int len = (int)strlen(title) + 2;                  /* title plus one space on each side */
+    int left = (width - len) / 2;      if (left < 3)  left = 3;
+    int right = width - len - left;    if (right < 3) right = 3;
+    putchar('\n');
+    for (int i = 0; i < left; i++) putchar('=');
+    printf(" %s ", title);
+    for (int i = 0; i < right; i++) putchar('=');
+    putchar('\n');
+}
+static void bannerEnd(int width) {
+    for (int i = 0; i < width; i++) putchar('=');
+    putchar('\n');
+}
+static int tableWidth(const int *w, int n) {            /* matches the layout printed by sep()/row() */
+    int t = 1;
+    for (int i = 0; i < n; i++) t += w[i] + 3;
+    return t;
+}
+
+/* Prints which files were saved (a section banner follows, so no separator line is printed here). */
+static void reportSaved(const char *prog, long n, const char *pattern, int savedBefore, int savedAfter) {
+    char nb[160], na[160];
+    arrayFileName(nb, sizeof nb, prog, "before", n, pattern);
+    arrayFileName(na, sizeof na, prog, "after", n, pattern);
+    if (savedBefore || savedAfter) {
+        printf("Saved arrays (%ld values each):\n", n);
+        if (savedBefore) printf("  before -> %s\n", nb);
+        if (savedAfter)  printf("  after  -> %s\n", na);
+    }
 }
 
 /* ---- Verification helpers ----
@@ -370,7 +413,8 @@ int main(void) {
         return 1;
     }
 
-    printf("\nOpenMP merge sort: N = %ld, threads = %d, pattern = %s, merge = %s, %d runs\n",
+    banner("OPENMP MERGE SORT: INPUT AND ARRAYS", BANNER_W);
+    printf("OpenMP merge sort: N = %ld, threads = %d, pattern = %s, merge = %s, %d runs\n",
            N, T, pattern, mode == 1 ? "co-rank parallel" : "one thread per pair", RUNS);
 
     /* ---- Step 3: run the whole sort RUNS (= 5) times; per-run results are stored and averaged at the end ---- */
@@ -379,6 +423,7 @@ int main(void) {
     double peakMiB = 0.0;
     int *ref = NULL;
     unsigned long long sumIn = 0, hash0 = 0, sumOut = 0, hashOut = 0;
+    int savedBefore = 0;                              /* 1 if the "before" file was written */
 
     for (int r = 0; r < RUNS; r++) {
         fillPattern(array, N, pattern);               /* data generation is NOT timed */
@@ -386,10 +431,10 @@ int main(void) {
             sumIn = sumOf(array, N);
             printf("Before (first %ld): ", N < SHOW ? N : SHOW);
             for (long i = 0; i < SHOW && i < N; i++) printf("%d ", array[i]);
-            printf("\n===================================================\n");
+            printf("\n");
             char progName[32];                          /* file-name prefix includes the thread count, e.g. openmp_T4 */
             snprintf(progName, sizeof progName, "openmp_T%d", T);
-            saveArray(progName, "before", array, N, pattern);   /* not timed */
+            savedBefore = saveArray(progName, "before", array, N, pattern);   /* not timed */
         }
 
         /* ---------------- timed parallel region ---------------- */
@@ -450,7 +495,8 @@ int main(void) {
             peakMiB = ru.ru_maxrss / 1024.0;
             char progName[32];
             snprintf(progName, sizeof progName, "openmp_T%d", T);
-            saveArray(progName, "after", result, N, pattern);   /* not timed */
+            int savedAfter = saveArray(progName, "after", result, N, pattern);   /* not timed */
+            reportSaved(progName, N, pattern, savedBefore, savedAfter);
             ref = malloc((size_t)N * sizeof(int));
             if (!ref)
                 fprintf(stderr, "Warning: not enough memory for the sequential reference; verification will FAIL.\n");
@@ -482,6 +528,7 @@ int main(void) {
         spd[r] = (tTot[r] > 0.0) ? tSeq[r] / tTot[r] : 0.0;
         eff[r] = spd[r] / T * 100.0;
 
+        if (r == 0) banner("OPENMP MERGE SORT: PER-RUN DETAILS", BANNER_W);
         printf("\n----- Run %d of %d -----\n", r + 1, RUNS);
         printf("Elements per Thread  : min = %ld, max = %ld\n", counts[T - 1], counts[0]);
         printf("Local Sort (min/max) : %.6f s / %.6f s   (imbalance max/avg = %.3f)\n", minS, maxS, imb[r]);
@@ -502,7 +549,7 @@ int main(void) {
     }
     aSort /= RUNS; aMerge /= RUNS; aTot /= RUNS; aSeq /= RUNS; aSpd /= RUNS; aEff /= RUNS; aImb /= RUNS;
 
-    printf("\n=============== OPENMP MERGE SORT RESULTS ===============\n");
+    banner("OPENMP MERGE SORT: RESULTS", BANNER_W);
     printf("Threads (T)          : %d  (cores online: %d)\n", T, omp_get_num_procs());
     printf("Array Size (N)       : %ld  (pattern = %s)\n", N, pattern);
     printf("Merge strategy       : %s\n", mode == 1 ? "co-rank parallel merge" : "one thread per pair");
@@ -511,12 +558,14 @@ int main(void) {
     printf("Peak RSS (measured)  : %.2f MiB (before verification array)\n", peakMiB);
     printf("Checksum             : sum=%llu hash=%016llx (%s in all runs)\n",
            sumOut, hashOut, allSame ? "identical" : "NOT identical");
-    printf("\nSummary of %d runs:\n", RUNS);
 
     /* ---- Step 5: summary table: one row per run plus the Average row ---- */
     const int w[10] = {7, 9, 9, 11, 9, 8, 8, 7, 12};
     const int nc = 9;
     char c[9][24];
+    char sumTitle[32];
+    snprintf(sumTitle, sizeof sumTitle, "SUMMARY OF %d RUNS", RUNS);
+    banner(sumTitle, tableWidth(w, nc));
     sep(w, nc);
     snprintf(c[0], 24, "Run");        snprintf(c[1], 24, "Sort (s)");   snprintf(c[2], 24, "Merge (s)");
     snprintf(c[3], 24, "Parallel (s)"); snprintf(c[4], 24, "Seq (s)");  snprintf(c[5], 24, "Speedup");
@@ -539,7 +588,7 @@ int main(void) {
     snprintf(c[7], 24, "%.3f", aImb);   snprintf(c[8], 24, "%d/%d PASS", passCount, RUNS);
     row(w, nc, c);
     sep(w, nc);
-    printf("=========================================================\n");
+    bannerEnd(tableWidth(w, nc));
 
     free(array); free(tmp); free(counts); free(bounds); free(sortTimes); free(ref);
     return (passCount == RUNS) ? 0 : 1;

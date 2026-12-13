@@ -181,22 +181,65 @@ static void fillPattern(int *a, long n, const char *pat) {
  * Opening the file with "w" overwrites an existing file: running again with the same N (and pattern)
  * replaces the old files, while a different N (or pattern) creates new files.
  * Saving is done OUTSIDE the timed region, so it does not change any measured time.
- * Set the environment variable SAVE_ARRAYS=0 to skip saving (useful for very large N). */
-static void saveArray(const char *prog, const char *when, const int *a, long n, const char *pattern) {
+ * Set the environment variable SAVE_ARRAYS=0 to skip saving (useful for very large N).
+ * saveArray() is silent and returns 1 if the file was written; reportSaved() then prints the file
+ * names in one tidy block right under the "Before" and "After" lines. */
+static void arrayFileName(char *name, size_t cap, const char *prog, const char *when, long n, const char *pattern) {
+    snprintf(name, cap, "%s_N%ld_%s_%s.txt", prog, n, pattern, when);
+}
+
+static int saveArray(const char *prog, const char *when, const int *a, long n, const char *pattern) {
     const char *e = getenv("SAVE_ARRAYS");
-    if (e != NULL && strcmp(e, "0") == 0) return;      /* saving switched off */
+    if (e != NULL && strcmp(e, "0") == 0) return 0;     /* saving switched off */
     char name[160];
-    snprintf(name, sizeof name, "%s_N%ld_%s_%s.txt", prog, n, pattern, when);
-    FILE *f = fopen(name, "w");                        /* "w" = create, or overwrite if it exists */
+    arrayFileName(name, sizeof name, prog, when, n, pattern);
+    FILE *f = fopen(name, "w");                         /* "w" = create, or overwrite if it exists */
     if (!f) {
         fprintf(stderr, "Warning: cannot write %s (%s).\n", name, strerror(errno));
-        return;
+        return 0;
     }
     for (long i = 0; i < n; i++) fprintf(f, "%d\n", a[i]);
-    if (fclose(f) != 0)
+    if (fclose(f) != 0) {
         fprintf(stderr, "Warning: error while writing %s.\n", name);
-    else
-        printf("Saved the %s array (%ld values) to %s\n", when, n, name);
+        return 0;
+    }
+    return 1;
+}
+
+/* ---------- section banners (keep the terminal output neat) ----------
+ * banner(title, width): a blank line, then the title centred between '=' characters.
+ * bannerEnd(width): a closing line of '=' characters. tableWidth(): printed width of a table. */
+#define BANNER_W 63
+static void banner(const char *title, int width) {
+    int len = (int)strlen(title) + 2;                  /* title plus one space on each side */
+    int left = (width - len) / 2;      if (left < 3)  left = 3;
+    int right = width - len - left;    if (right < 3) right = 3;
+    putchar('\n');
+    for (int i = 0; i < left; i++) putchar('=');
+    printf(" %s ", title);
+    for (int i = 0; i < right; i++) putchar('=');
+    putchar('\n');
+}
+static void bannerEnd(int width) {
+    for (int i = 0; i < width; i++) putchar('=');
+    putchar('\n');
+}
+static int tableWidth(const int *w, int n) {            /* matches the layout printed by sep()/row() */
+    int t = 1;
+    for (int i = 0; i < n; i++) t += w[i] + 3;
+    return t;
+}
+
+/* Prints which files were saved (a section banner follows, so no separator line is printed here). */
+static void reportSaved(const char *prog, long n, const char *pattern, int savedBefore, int savedAfter) {
+    char nb[160], na[160];
+    arrayFileName(nb, sizeof nb, prog, "before", n, pattern);
+    arrayFileName(na, sizeof na, prog, "after", n, pattern);
+    if (savedBefore || savedAfter) {
+        printf("Saved arrays (%ld values each):\n", n);
+        if (savedBefore) printf("  before -> %s\n", nb);
+        if (savedAfter)  printf("  after  -> %s\n", na);
+    }
 }
 
 /* ---- Verification helpers ----
@@ -281,7 +324,8 @@ int main(int argc, char *argv[]) {
     if (rank == 0) allHosts = malloc((size_t)size * MPI_MAX_PROCESSOR_NAME);
     MPI_Gather(host, MPI_MAX_PROCESSOR_NAME, MPI_CHAR, allHosts, MPI_MAX_PROCESSOR_NAME, MPI_CHAR, 0, comm);
     if (rank == 0) {
-        printf("\nMPI merge sort: N = %ld, processes = %d, pattern = %s, %d runs\n",
+        banner("MPI MERGE SORT: INPUT AND ARRAYS", BANNER_W);
+        printf("MPI merge sort: N = %ld, processes = %d, pattern = %s, %d runs\n",
                N, size, pattern, RUNS);
         for (int p = 0; p < size; p++)
             printf("  rank %d -> %s\n", p, allHosts + (size_t)p * MPI_MAX_PROCESSOR_NAME);
@@ -307,6 +351,7 @@ int main(int argc, char *argv[]) {
     double maxRss = 0, sumRss = 0;
     int *ref = NULL, *rtmp = NULL;
     unsigned long long sumIn = 0, hash0 = 0, sumOut = 0, hashOut = 0;
+    int savedBefore = 0;                              /* 1 if the "before" file was written (rank 0) */
 
     for (int r = 0; r < RUNS; r++) {
         /* ---- Step 2: the 5 runs. Each run: generate data -> scatter -> local sort -> tree merge -> verify ---- */
@@ -322,10 +367,10 @@ int main(int argc, char *argv[]) {
                 sumIn = sumOf(array, N);
                 printf("Before (first %ld): ", N < SHOW ? N : SHOW);
                 for (long i = 0; i < SHOW && i < N; i++) printf("%d ", array[i]);
-                printf("\n===================================================\n");
+                printf("\n");
                 char progName[32];                      /* file-name prefix includes the process count, e.g. mpi_P4 */
                 snprintf(progName, sizeof progName, "mpi_P%d", size);
-                saveArray(progName, "before", array, N, pattern);   /* rank 0 only, not timed */
+                savedBefore = saveArray(progName, "before", array, N, pattern);   /* rank 0 only, not timed */
             }
         }
 
@@ -430,7 +475,8 @@ int main(int argc, char *argv[]) {
                 printf("\n");
                 char progName[32];
                 snprintf(progName, sizeof progName, "mpi_P%d", size);
-                saveArray(progName, "after", local, N, pattern);   /* rank 0 holds the full sorted array; not timed */
+                int savedAfter = saveArray(progName, "after", local, N, pattern);   /* rank 0 holds the full sorted array; not timed */
+                reportSaved(progName, N, pattern, savedBefore, savedAfter);
                 ref  = malloc((size_t)N * sizeof(int));
                 rtmp = malloc((size_t)N * sizeof(int));
                 if (!ref || !rtmp)
@@ -467,6 +513,7 @@ int main(int argc, char *argv[]) {
             spd[r] = (tTot[r] > 0.0) ? tSeq[r] / tTot[r] : 0.0;
             eff[r] = spd[r] / size * 100.0;
 
+            if (r == 0) banner("MPI MERGE SORT: PER-RUN DETAILS", BANNER_W);
             printf("\n----- Run %d of %d -----\n", r + 1, RUNS);
             printf("Elements per Rank    : min = %d, max = %d\n", counts[size - 1], counts[0]);
             printf("Scatter Time         : %.6f s\n", tScat[r]);
@@ -493,7 +540,7 @@ int main(int argc, char *argv[]) {
         aSeq /= RUNS; aSpd /= RUNS; aEff /= RUNS; aImb /= RUNS;
         double MiB = 1024.0 * 1024.0;
 
-        printf("\n================ MPI MERGE SORT RESULTS ================\n");
+        banner("MPI MERGE SORT: RESULTS", BANNER_W);
         printf("Processes (P)        : %d (the mpirun -np value)\n", size);
         printf("Array Size (N)       : %ld  (pattern = %s)\n", N, pattern);
         printf("Local Sort Mem (Est.): %.2f MiB per rank (chunk + scratch)\n", 2.0 * counts[0] * sizeof(int) / MiB);
@@ -501,11 +548,13 @@ int main(int argc, char *argv[]) {
         printf("Peak RSS (measured)  : max rank = %.2f MiB, sum of all ranks = %.2f MiB\n", maxRss, sumRss);
         printf("Checksum             : sum=%llu hash=%016llx (%s in all runs)\n",
                sumOut, hashOut, allSame ? "identical" : "NOT identical");
-        printf("\nSummary of %d runs:\n", RUNS);
 
         const int w[10] = {7, 11, 9, 9, 11, 9, 8, 8, 7, 12};
         const int nc = 10;
         char c[10][24];
+        char sumTitle[32];
+        snprintf(sumTitle, sizeof sumTitle, "SUMMARY OF %d RUNS", RUNS);
+        banner(sumTitle, tableWidth(w, nc));
         sep(w, nc);
         snprintf(c[0], 24, "Run");          snprintf(c[1], 24, "Scatter (s)");  snprintf(c[2], 24, "Sort (s)");
         snprintf(c[3], 24, "Merge (s)");    snprintf(c[4], 24, "Total (s)");     snprintf(c[5], 24, "Seq (s)");
@@ -531,7 +580,7 @@ int main(int argc, char *argv[]) {
         snprintf(c[9], 24, "%d/%d PASS", passCount, RUNS);
         row(w, nc, c);
         sep(w, nc);
-        printf("========================================================\n");
+        bannerEnd(tableWidth(w, nc));
         free(ref); free(rtmp);
     }
 
