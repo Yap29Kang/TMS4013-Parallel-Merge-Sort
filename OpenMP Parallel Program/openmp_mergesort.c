@@ -43,7 +43,7 @@
  *   - Text files openmp_T<threads>_N<N>_<pattern>_before.txt and openmp_T<threads>_N<N>_<pattern>_after.txt: the whole array
  *     before and after sorting, one value per line (same N and pattern = file is overwritten;
  *     set SAVE_ARRAYS=0 to skip saving)
- *   - Result of each of the 5 runs (load balance, timings, speedup, efficiency)
+ *   - Result of each of the 5 runs (load balance and timings)
  *   - Table: all runs + average
  *   - Memory: algorithm estimate (2N ints) and measured peak RSS (Linux)
  *   - Checksum: sum + FNV-1a hash of the sorted array (must be identical in all 5 runs)
@@ -332,7 +332,7 @@ static void reportSaved(const char *prog, long n, const char *pattern, int saved
     arrayFileName(nb, sizeof nb, prog, "before", n, pattern);
     arrayFileName(na, sizeof na, prog, "after", n, pattern);
     if (savedBefore || savedAfter) {
-        printf("\nSaved arrays (%ld values each):\n", n);
+        printf("Saved arrays (%ld values each):\n", n);
         if (savedBefore) printf("  before -> %s\n", nb);
         if (savedAfter)  printf("  after  -> %s\n", na);
     }
@@ -418,7 +418,7 @@ int main(void) {
            N, T, pattern, mode == 1 ? "co-rank parallel" : "one thread per pair", RUNS);
 
     /* ---- Step 3: run the whole sort RUNS (= 5) times; per-run results are stored and averaged at the end ---- */
-    double tSort[RUNS], tMerge[RUNS], tTot[RUNS], tSeq[RUNS], spd[RUNS], eff[RUNS], imb[RUNS];
+    double tSort[RUNS], tMerge[RUNS], tTot[RUNS], imb[RUNS];
     int ok[RUNS], passCount = 0, allSame = 1;
     double peakMiB = 0.0;
     int *ref = NULL;
@@ -502,16 +502,13 @@ int main(void) {
                 fprintf(stderr, "Warning: not enough memory for the sequential reference; verification will FAIL.\n");
         }
 
-        /* Sequential reference: timing + verification. The buffer that does not hold the
-         * result is reused as scratch space. */
+        /* Sequential reference, used only to verify the result (it is NOT timed or reported; use seqmain for the
+         * sequential baseline). The buffer that does not hold the result is reused as scratch space. */
         int *scratch = (result == array) ? tmp : array;
-        tSeq[r] = 0.0;
         int pass = 0;
         if (ref) {
             fillPattern(ref, N, pattern);
-            double s0 = omp_get_wtime();
             mergeSortBuf(ref, scratch, N);
-            tSeq[r] = omp_get_wtime() - s0;
             pass = isSorted(result, N) && memcmp(result, ref, (size_t)N * sizeof(int)) == 0;
         }
         /* Verification of this run: sorted, identical to the sequential result (checked above), same sum
@@ -524,10 +521,6 @@ int main(void) {
         ok[r] = pass;
         passCount += pass;
 
-        /* speedup = sequential time / parallel time; efficiency = speedup / threads (100% = perfect scaling) */
-        spd[r] = (tTot[r] > 0.0) ? tSeq[r] / tTot[r] : 0.0;
-        eff[r] = spd[r] / T * 100.0;
-
         if (r == 0) banner("OPENMP MERGE SORT: PER-RUN DETAILS", BANNER_W);
         printf("\n----- Run %d of %d -----\n", r + 1, RUNS);
         printf("Elements per Thread  : min = %ld, max = %ld\n", counts[T - 1], counts[0]);
@@ -535,19 +528,16 @@ int main(void) {
         printf("Local Sort (wall)    : %.6f s\n", tSort[r]);
         printf("Tree Merge Time      : %.6f s\n", tMerge[r]);
         printf("Total Parallel Time  : %.6f s\n", tTot[r]);
-        printf("Sequential Time      : %.6f s\n", tSeq[r]);
-        printf("Speedup / Efficiency : %.3fx / %.2f%%\n", spd[r], eff[r]);
         printf("Verification         : %s (N = %ld, threads = %d)\n", pass ? "PASS" : "FAIL", N, T);
     }
 
     /* ---------------- averages ---------------- */
     /* ---- Step 4: average of the 5 runs ---- */
-    double aSort = 0, aMerge = 0, aTot = 0, aSeq = 0, aSpd = 0, aEff = 0, aImb = 0;
+    double aSort = 0, aMerge = 0, aTot = 0, aImb = 0;
     for (int r = 0; r < RUNS; r++) {
-        aSort += tSort[r]; aMerge += tMerge[r]; aTot += tTot[r]; aSeq += tSeq[r];
-        aSpd += spd[r]; aEff += eff[r]; aImb += imb[r];
+        aSort += tSort[r]; aMerge += tMerge[r]; aTot += tTot[r]; aImb += imb[r];
     }
-    aSort /= RUNS; aMerge /= RUNS; aTot /= RUNS; aSeq /= RUNS; aSpd /= RUNS; aEff /= RUNS; aImb /= RUNS;
+    aSort /= RUNS; aMerge /= RUNS; aTot /= RUNS; aImb /= RUNS;
 
     banner("OPENMP MERGE SORT: RESULTS", BANNER_W);
     printf("Threads (T)          : %d  (cores online: %d)\n", T, omp_get_num_procs());
@@ -560,32 +550,29 @@ int main(void) {
            sumOut, hashOut, allSame ? "identical" : "NOT identical");
 
     /* ---- Step 5: summary table: one row per run plus the Average row ---- */
-    const int w[10] = {7, 9, 9, 11, 9, 8, 8, 7, 12};
-    const int nc = 9;
-    char c[9][24];
+    const int w[6] = {7, 9, 9, 12, 7, 12};
+    const int nc = 6;
+    char c[6][24];
     char sumTitle[32];
     snprintf(sumTitle, sizeof sumTitle, "SUMMARY OF %d RUNS", RUNS);
     banner(sumTitle, tableWidth(w, nc));
     sep(w, nc);
     snprintf(c[0], 24, "Run");        snprintf(c[1], 24, "Sort (s)");   snprintf(c[2], 24, "Merge (s)");
-    snprintf(c[3], 24, "Parallel (s)"); snprintf(c[4], 24, "Seq (s)");  snprintf(c[5], 24, "Speedup");
-    snprintf(c[6], 24, "Eff (%%)");   snprintf(c[7], 24, "Imbal.");     snprintf(c[8], 24, "Verification");
+    snprintf(c[3], 24, "Parallel (s)"); snprintf(c[4], 24, "Imbal.");   snprintf(c[5], 24, "Verification");
     row(w, nc, c);
     sep(w, nc);
     for (int r = 0; r < RUNS; r++) {
         snprintf(c[0], 24, "%d", r + 1);
         snprintf(c[1], 24, "%.6f", tSort[r]);  snprintf(c[2], 24, "%.6f", tMerge[r]);
-        snprintf(c[3], 24, "%.6f", tTot[r]);   snprintf(c[4], 24, "%.6f", tSeq[r]);
-        snprintf(c[5], 24, "%.3fx", spd[r]);   snprintf(c[6], 24, "%.2f", eff[r]);
-        snprintf(c[7], 24, "%.3f", imb[r]);    snprintf(c[8], 24, "%s", ok[r] ? "PASS" : "FAIL");
+        snprintf(c[3], 24, "%.6f", tTot[r]);   snprintf(c[4], 24, "%.3f", imb[r]);
+        snprintf(c[5], 24, "%s", ok[r] ? "PASS" : "FAIL");
         row(w, nc, c);
     }
     sep(w, nc);
     snprintf(c[0], 24, "Average");
     snprintf(c[1], 24, "%.6f", aSort);  snprintf(c[2], 24, "%.6f", aMerge);
-    snprintf(c[3], 24, "%.6f", aTot);   snprintf(c[4], 24, "%.6f", aSeq);
-    snprintf(c[5], 24, "%.3fx", aSpd);  snprintf(c[6], 24, "%.2f", aEff);
-    snprintf(c[7], 24, "%.3f", aImb);   snprintf(c[8], 24, "%d/%d PASS", passCount, RUNS);
+    snprintf(c[3], 24, "%.6f", aTot);   snprintf(c[4], 24, "%.3f", aImb);
+    snprintf(c[5], 24, "%d/%d PASS", passCount, RUNS);
     row(w, nc, c);
     sep(w, nc);
     bannerEnd(tableWidth(w, nc));

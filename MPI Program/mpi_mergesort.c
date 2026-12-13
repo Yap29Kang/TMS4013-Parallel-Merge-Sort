@@ -42,7 +42,7 @@
  *   - Text files mpi_P<np>_N<N>_<pattern>_before.txt and mpi_P<np>_N<N>_<pattern>_after.txt: the whole array
  *     before and after sorting, one value per line (same N and pattern = file is overwritten;
  *     set SAVE_ARRAYS=0 to skip saving)
- *   - Result of each of the 5 runs (load balance, timings, speedup, efficiency)
+ *   - Result of each of the 5 runs (load balance and timings)
  *   - Table: all runs + average
  *   - Memory: estimates + MEASURED peak RSS (max over ranks and sum, Linux)
  *   - Checksum: sum + FNV-1a hash of the sorted array (must be identical in all 5 runs)
@@ -236,7 +236,7 @@ static void reportSaved(const char *prog, long n, const char *pattern, int saved
     arrayFileName(nb, sizeof nb, prog, "before", n, pattern);
     arrayFileName(na, sizeof na, prog, "after", n, pattern);
     if (savedBefore || savedAfter) {
-        printf("\nSaved arrays (%ld values each):\n", n);
+        printf("Saved arrays (%ld values each):\n", n);
         if (savedBefore) printf("  before -> %s\n", nb);
         if (savedAfter)  printf("  after  -> %s\n", na);
     }
@@ -346,7 +346,7 @@ int main(int argc, char *argv[]) {
     }
 
     /* per-run results (valid on rank 0) */
-    double tScat[RUNS], tSort[RUNS], tMerge[RUNS], tTot[RUNS], tSeq[RUNS], spd[RUNS], eff[RUNS], imb[RUNS];
+    double tScat[RUNS], tSort[RUNS], tMerge[RUNS], tTot[RUNS], imb[RUNS];
     int ok[RUNS], passCount = 0, allSame = 1;
     double maxRss = 0, sumRss = 0;
     int *ref = NULL, *rtmp = NULL;
@@ -490,14 +490,12 @@ int main(int argc, char *argv[]) {
             imb[r]    = (sumS > 0) ? maxS / (sumS / size) : 1.0;
 
             /* Only rank 0 holds the complete sorted result, so only rank 0 verifies it: it sorts the same data
-             * sequentially (gives the sequential time for the speedup AND the reference result) and compares. */
+             * sequentially to get the reference result and compares (this sort is NOT timed or reported; use seqmain
+             * for the sequential baseline). */
             int pass = 0;
-            tSeq[r] = 0.0;
             if (ref && rtmp) {
                 fillPattern(ref, N, pattern);
-                double s0 = MPI_Wtime();
                 mergeSortBuf(ref, rtmp, N);
-                tSeq[r] = MPI_Wtime() - s0;
                 pass = isSorted(local, N) && memcmp(local, ref, (size_t)N * sizeof(int)) == 0;
             }
             sumOut  = sumOf(local, N);
@@ -508,11 +506,6 @@ int main(int argc, char *argv[]) {
             ok[r] = pass;
             passCount += pass;
 
-            /* speedup = sequential time / parallel time (the parallel time includes scatter and merge
-             * communication); efficiency = speedup / number of processes (100% = perfect scaling) */
-            spd[r] = (tTot[r] > 0.0) ? tSeq[r] / tTot[r] : 0.0;
-            eff[r] = spd[r] / size * 100.0;
-
             if (r == 0) banner("MPI MERGE SORT: PER-RUN DETAILS", BANNER_W);
             printf("\n----- Run %d of %d -----\n", r + 1, RUNS);
             printf("Elements per Rank    : min = %d, max = %d\n", counts[size - 1], counts[0]);
@@ -521,8 +514,6 @@ int main(int argc, char *argv[]) {
             printf("Local Sort (rank 0)  : %.6f s\n", tSort[r]);
             printf("Tree Merge Time      : %.6f s\n", tMerge[r]);
             printf("Total Parallel Time  : %.6f s\n", tTot[r]);
-            printf("Sequential Time      : %.6f s\n", tSeq[r]);
-            printf("Speedup / Efficiency : %.3fx / %.2f%% (over %d processes)\n", spd[r], eff[r], size);
             printf("Verification         : %s (N = %ld, processes = %d)\n",
                    pass ? "PASS" : "FAIL", N, size);
             free(local);
@@ -531,13 +522,13 @@ int main(int argc, char *argv[]) {
 
     if (rank == 0) {
         /* ---- Step 3: average of the 5 runs, then the summary table (one row per run + Average) ---- */
-        double aScat = 0, aSort = 0, aMerge = 0, aTot = 0, aSeq = 0, aSpd = 0, aEff = 0, aImb = 0;
+        double aScat = 0, aSort = 0, aMerge = 0, aTot = 0, aImb = 0;
         for (int r = 0; r < RUNS; r++) {
             aScat += tScat[r]; aSort += tSort[r]; aMerge += tMerge[r]; aTot += tTot[r];
-            aSeq += tSeq[r]; aSpd += spd[r]; aEff += eff[r]; aImb += imb[r];
+            aImb += imb[r];
         }
         aScat /= RUNS; aSort /= RUNS; aMerge /= RUNS; aTot /= RUNS;
-        aSeq /= RUNS; aSpd /= RUNS; aEff /= RUNS; aImb /= RUNS;
+        aImb /= RUNS;
         double MiB = 1024.0 * 1024.0;
 
         banner("MPI MERGE SORT: RESULTS", BANNER_W);
@@ -549,35 +540,30 @@ int main(int argc, char *argv[]) {
         printf("Checksum             : sum=%llu hash=%016llx (%s in all runs)\n",
                sumOut, hashOut, allSame ? "identical" : "NOT identical");
 
-        const int w[10] = {7, 11, 9, 9, 11, 9, 8, 8, 7, 12};
-        const int nc = 10;
-        char c[10][24];
+        const int w[7] = {7, 11, 9, 9, 11, 7, 12};
+        const int nc = 7;
+        char c[7][24];
         char sumTitle[32];
         snprintf(sumTitle, sizeof sumTitle, "SUMMARY OF %d RUNS", RUNS);
         banner(sumTitle, tableWidth(w, nc));
         sep(w, nc);
         snprintf(c[0], 24, "Run");          snprintf(c[1], 24, "Scatter (s)");  snprintf(c[2], 24, "Sort (s)");
-        snprintf(c[3], 24, "Merge (s)");    snprintf(c[4], 24, "Total (s)");     snprintf(c[5], 24, "Seq (s)");
-        snprintf(c[6], 24, "Speedup");      snprintf(c[7], 24, "Eff (%%)");      snprintf(c[8], 24, "Imbal.");
-        snprintf(c[9], 24, "Verification");
+        snprintf(c[3], 24, "Merge (s)");    snprintf(c[4], 24, "Total (s)");     snprintf(c[5], 24, "Imbal.");
+        snprintf(c[6], 24, "Verification");
         row(w, nc, c);
         sep(w, nc);
         for (int r = 0; r < RUNS; r++) {
             snprintf(c[0], 24, "%d", r + 1);
             snprintf(c[1], 24, "%.6f", tScat[r]);  snprintf(c[2], 24, "%.6f", tSort[r]);
             snprintf(c[3], 24, "%.6f", tMerge[r]); snprintf(c[4], 24, "%.6f", tTot[r]);
-            snprintf(c[5], 24, "%.6f", tSeq[r]);   snprintf(c[6], 24, "%.3fx", spd[r]);
-            snprintf(c[7], 24, "%.2f", eff[r]);    snprintf(c[8], 24, "%.3f", imb[r]);
-            snprintf(c[9], 24, "%s", ok[r] ? "PASS" : "FAIL");
+            snprintf(c[5], 24, "%.3f", imb[r]);    snprintf(c[6], 24, "%s", ok[r] ? "PASS" : "FAIL");
             row(w, nc, c);
         }
         sep(w, nc);
         snprintf(c[0], 24, "Average");
         snprintf(c[1], 24, "%.6f", aScat);  snprintf(c[2], 24, "%.6f", aSort);
         snprintf(c[3], 24, "%.6f", aMerge); snprintf(c[4], 24, "%.6f", aTot);
-        snprintf(c[5], 24, "%.6f", aSeq);   snprintf(c[6], 24, "%.3fx", aSpd);
-        snprintf(c[7], 24, "%.2f", aEff);   snprintf(c[8], 24, "%.3f", aImb);
-        snprintf(c[9], 24, "%d/%d PASS", passCount, RUNS);
+        snprintf(c[5], 24, "%.3f", aImb);   snprintf(c[6], 24, "%d/%d PASS", passCount, RUNS);
         row(w, nc, c);
         sep(w, nc);
         bannerEnd(tableWidth(w, nc));
