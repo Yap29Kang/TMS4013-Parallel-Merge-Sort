@@ -236,7 +236,7 @@ static void reportSaved(const char *prog, long n, const char *pattern, int saved
     arrayFileName(nb, sizeof nb, prog, "before", n, pattern);
     arrayFileName(na, sizeof na, prog, "after", n, pattern);
     if (savedBefore || savedAfter) {
-        printf("Saved arrays (%ld values each):\n", n);
+        printf("\nSaved arrays (%ld values each):\n", n);
         if (savedBefore) printf("  before -> %s\n", nb);
         if (savedAfter)  printf("  after  -> %s\n", na);
     }
